@@ -433,17 +433,19 @@ bool Search::Worker::iterative_deepening() {
                     failedHighCnt = 0;
                     if (mainThread)
                         mainThread->stopOnPonderhit = false;
+
+                    delta += 39 * delta / 128;
                 }
                 else if (bestValue >= beta)
                 {
                     alpha = std::max(beta - delta, alpha);
                     beta  = std::min(bestValue + delta, VALUE_INFINITE);
                     ++failedHighCnt;
+
+                    delta += 62 * delta / 128;
                 }
                 else
                     break;
-
-                delta += 49 * delta / 128;
 
                 assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
             }
