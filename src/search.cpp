@@ -1361,8 +1361,10 @@ moves_loop:  // When in check, search starts here
         else if (move == ttData.move)
             r -= 1909;
 
+        // Compute the statScore
+        constexpr int captureWeight = 973;
         if (capture)
-            ss->statScore = (973 * int(PieceValue[pos.captured_piece()])
+            ss->statScore = (captureWeight * int(PieceValue[pos.captured_piece()])
                              + 124
                                  * captureHistory[movedPiece][move.to_sq()][ss->captureToAttacked]
                                                  [type_of(pos.captured_piece())])
@@ -1372,6 +1374,10 @@ moves_loop:  // When in check, search starts here
               (2236 * mainHistory[us][move.raw()] + 1160 * (*contHist[0])[movedPiece][move.to_sq()]
                + 1082 * (*contHist[1])[movedPiece][move.to_sq()])
               / 1024;
+
+        if (move.type_of() == PROMOTION)
+            ss->statScore +=
+              (captureWeight * int(PieceValue[move.promotion_type()] - PieceValue[PAWN])) / 128;
 
         // Decrease/increase reduction for moves with a good/bad history
         r -= ss->statScore * 429 / 4096;
