@@ -1386,13 +1386,20 @@ moves_loop:  // When in check, search starts here
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
 
+            // When seeking a mate, scale the reduction more for non-checking moves and
+            // less for checking moves.
+            if (seekMate)
+            {
+                if (r > 0)
+                    r += (givesCheck ? -r : r) / 4;
+            }
+            // Otherwise, simply reduce the reduction when giving checks
+            else if (givesCheck)
+                r -= pos.see_ge(move, -74) ? 485 : 257;
+
             // Scale up reductions for expected ALL nodes
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
-
-            // When seeking a mate, reduce non-checking moves more and checking moves less
-            if (seekMate && r > 0)
-                r += (givesCheck ? -r : r) / 4;
         }
 
         // Apply the computed LMR
