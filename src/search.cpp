@@ -671,6 +671,7 @@ void Search::Worker::do_move(
     prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
 
     ss.captureToAttacked = capture && bool(pos.threats_by(ALL_PIECES) & to);
+    ss.captureToDefended = capture && bool(pos.attackers_to(to) & pos.pieces(pos.side_to_move()));
 
     ++nodes;
 
@@ -685,6 +686,7 @@ void Search::Worker::do_move(
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
     pos.do_null_move();
     ss->captureToAttacked             = false;
+    ss->captureToDefended             = false;
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
     ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
@@ -1199,9 +1201,10 @@ moves_loop:  // When in check, search starts here
             if (capture || givesCheck)
             {
                 const bool  toAttacked    = bool(pos.threats_by(ALL_PIECES) & move.to_sq());
+                const bool  toDefended    = bool(pos.attackers_to(move.to_sq()) & pos.pieces(us));
                 const Piece capturedPiece = pos.piece_on(move.to_sq());
-                const int   captHist =
-                  captureHistory[movedPiece][move.to_sq()][toAttacked][type_of(capturedPiece)];
+                const int   captHist      = captureHistory[movedPiece][move.to_sq()][toAttacked]
+                                                   [toDefended][type_of(capturedPiece)];
 
                 // Futility pruning for captures
                 if (!givesCheck && lmrDepth < 8)
@@ -1372,7 +1375,7 @@ moves_loop:  // When in check, search starts here
                   (973 * int(PieceValue[pos.captured_piece()])
                    + 124
                        * captureHistory[movedPiece][move.to_sq()][ss->captureToAttacked]
-                                       [type_of(pos.captured_piece())])
+                                       [ss->captureToDefended][type_of(pos.captured_piece())])
                   / 128;
             else
                 ss->statScore = (2236 * mainHistory[us][move.raw()]
@@ -1641,7 +1644,7 @@ moves_loop:  // When in check, search starts here
         Piece capturedPiece = pos.captured_piece();
         assert(capturedPiece != NO_PIECE);
         captureHistory[pos.piece_on(prevSq)][prevSq][(ss - 1)->captureToAttacked]
-                      [type_of(capturedPiece)]
+                      [(ss - 1)->captureToDefended][type_of(capturedPiece)]
           << 847;
     }
 
@@ -1997,6 +2000,7 @@ void update_all_stats(const Position& pos,
 
     CapturePieceToHistory& captureHistory = workerThread.captureHistory;
     Piece                  movedPiece     = pos.moved_piece(bestMove);
+    const Color            us             = pos.side_to_move();
     const Bitboard         threats        = pos.threats_by(ALL_PIECES);
     PieceType              capturedPiece;
 
@@ -2025,7 +2029,7 @@ void update_all_stats(const Position& pos,
         // Increase stats for the best move in case it was a capture move
         capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
         captureHistory[movedPiece][bestMove.to_sq()][bool(threats & bestMove.to_sq())]
-                      [capturedPiece]
+                      [bool(pos.attackers_to(bestMove.to_sq()) & pos.pieces(us))][capturedPiece]
           << bonus * 1423 / 1024;
     }
 
@@ -2039,7 +2043,8 @@ void update_all_stats(const Position& pos,
     {
         movedPiece    = pos.moved_piece(move);
         capturedPiece = type_of(pos.piece_on(move.to_sq()));
-        captureHistory[movedPiece][move.to_sq()][bool(threats & move.to_sq())][capturedPiece]
+        captureHistory[movedPiece][move.to_sq()][bool(threats & move.to_sq())]
+                      [bool(pos.attackers_to(move.to_sq()) & pos.pieces(us))][capturedPiece]
           << -malus * 1380 / 1024;
     }
 }
