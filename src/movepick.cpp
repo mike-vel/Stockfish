@@ -193,9 +193,6 @@ ExtMove* MovePicker::generate_and_score() {
 
     const MoveList<Type> ml(pos);  // move generation
 
-    [[maybe_unused]] const Bitboard threats =
-      Type == CAPTURES && ml.size() ? pos.threats_by(ALL_PIECES) : 0;
-
     const auto* mainHist = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
     const auto* pawnHist = Type == QUIETS ? &sharedHistory->pawn_entry(pos) : nullptr;
     const auto* ch0      = Type != CAPTURES ? continuationHistory[0] : nullptr;
@@ -219,7 +216,7 @@ ExtMove* MovePicker::generate_and_score() {
         const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
-            m.value = (*captureHistory)[pc][to][bool(threats & to)][type_of(capturedPiece)]
+            m.value = (*captureHistory)[pc][to][see_bucket(pos, m)][type_of(capturedPiece)]
                     + 7 * PieceValue[capturedPiece];
 
         else if constexpr (Type == QUIETS)

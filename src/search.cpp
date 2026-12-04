@@ -670,7 +670,7 @@ void Search::Worker::do_move(
     prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[pc][to]);
     prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
 
-    ss.captureToAttacked = capture && bool(pos.threats_by(ALL_PIECES) & to);
+    ss.captureSeeBucket = capture ? see_bucket(pos, move) : NeutralSEE;
 
     ++nodes;
 
@@ -684,7 +684,7 @@ void Search::Worker::do_move(
 
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
     pos.do_null_move();
-    ss->captureToAttacked             = false;
+    ss->captureSeeBucket              = NeutralSEE;
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
     ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
@@ -1198,10 +1198,9 @@ moves_loop:  // When in check, search starts here
 
             if (capture || givesCheck)
             {
-                const bool  toAttacked    = bool(pos.threats_by(ALL_PIECES) & move.to_sq());
                 const Piece capturedPiece = pos.piece_on(move.to_sq());
-                const int   captHist =
-                  captureHistory[movedPiece][move.to_sq()][toAttacked][type_of(capturedPiece)];
+                const int captHist = captureHistory[movedPiece][move.to_sq()][see_bucket(pos, move)]
+                                                   [type_of(capturedPiece)];
 
                 // Futility pruning for captures
                 if (!givesCheck && lmrDepth < 8)
@@ -1371,7 +1370,7 @@ moves_loop:  // When in check, search starts here
                 ss->statScore =
                   (973 * int(PieceValue[pos.captured_piece()])
                    + 124
-                       * captureHistory[movedPiece][move.to_sq()][ss->captureToAttacked]
+                       * captureHistory[movedPiece][move.to_sq()][see_bucket(pos, move)]
                                        [type_of(pos.captured_piece())])
                   / 128;
             else
@@ -1640,7 +1639,7 @@ moves_loop:  // When in check, search starts here
 
         Piece capturedPiece = pos.captured_piece();
         assert(capturedPiece != NO_PIECE);
-        captureHistory[pos.piece_on(prevSq)][prevSq][(ss - 1)->captureToAttacked]
+        captureHistory[pos.piece_on(prevSq)][prevSq][(ss - 1)->captureSeeBucket]
                       [type_of(capturedPiece)]
           << 847;
     }
@@ -1848,7 +1847,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 continue;
 
             // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -74))
+            if (!pos.see_ge(move, BAD_SEE_THRESHOLD))
                 continue;
         }
 
@@ -1997,7 +1996,6 @@ void update_all_stats(const Position& pos,
 
     CapturePieceToHistory& captureHistory = workerThread.captureHistory;
     Piece                  movedPiece     = pos.moved_piece(bestMove);
-    const Bitboard         threats        = pos.threats_by(ALL_PIECES);
     PieceType              capturedPiece;
 
     int bonus = std::min(133 * depth - 85, 1379) + 378 * (bestMove == ttMove)
@@ -2024,8 +2022,7 @@ void update_all_stats(const Position& pos,
     {
         // Increase stats for the best move in case it was a capture move
         capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
-        captureHistory[movedPiece][bestMove.to_sq()][bool(threats & bestMove.to_sq())]
-                      [capturedPiece]
+        captureHistory[movedPiece][bestMove.to_sq()][see_bucket(pos, bestMove)][capturedPiece]
           << bonus * 1423 / 1024;
     }
 
@@ -2039,7 +2036,7 @@ void update_all_stats(const Position& pos,
     {
         movedPiece    = pos.moved_piece(move);
         capturedPiece = type_of(pos.piece_on(move.to_sq()));
-        captureHistory[movedPiece][move.to_sq()][bool(threats & move.to_sq())][capturedPiece]
+        captureHistory[movedPiece][move.to_sq()][see_bucket(pos, move)][capturedPiece]
           << -malus * 1380 / 1024;
     }
 }
