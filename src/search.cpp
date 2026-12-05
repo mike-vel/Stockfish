@@ -1082,13 +1082,14 @@ Value Search::Worker::search(
     // Step 12. ProbCut
     // If we have a good enough capture (or queen promotion) and a reduced search
     // returns a value much above beta, we can (almost) safely prune the previous move.
-    probCutBeta = beta + 242 - 66 * improving;
+    probCutBeta = beta + 252 - 62 * improving;
     if (depth >= 3 && !is_decisive(beta) && !(is_valid(ttData.value) && ttData.value < probCutBeta))
     {
         assert(probCutBeta < VALUE_INFINITE && probCutBeta > beta);
 
         MovePicker mp(pos, ttData.move, probCutBeta - ss->staticEval, &captureHistory);
         Depth      probCutDepth = depth - (improving ? 5 : 3);
+        Value      bestVerified = -VALUE_INFINITE;
 
         while ((move = mp.next_move()) != Move::none())
         {
@@ -1105,9 +1106,15 @@ Value Search::Worker::search(
             value = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
 
             // If the qsearch held, perform the regular search
-            if (value >= probCutBeta && probCutDepth > 0)
-                value = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1, probCutDepth,
-                                       !cutNode);
+            if (value >= probCutBeta)
+            {
+                if (probCutDepth > 0)
+                    value = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1,
+                                           probCutDepth, !cutNode);
+
+                if (value > bestVerified)
+                    bestVerified = value;
+            }
 
             undo_move(pos, move);
 
@@ -1121,6 +1128,11 @@ Value Search::Worker::search(
                     return value - (probCutBeta - beta);
             }
         }
+
+        // If the best ProbCut value is close but not quite at ProbCut beta, search the rest of
+        // the node one ply shallower.
+        if (bestVerified >= probCutBeta - 32)
+            depth--;
     }
 
 moves_loop:  // When in check, search starts here
