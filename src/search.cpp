@@ -109,6 +109,13 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
 }
 
+// Determines how complex the position is based on correction value and raw eval.
+int corplexity(const int cv, const int rawEval, const int divisor) {
+    int adjustedDivisor = divisor * std::min(2048 + std::abs(rawEval), 3072) / 2048;
+
+    return std::abs(cv) / adjustedDivisor;
+}
+
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
@@ -300,6 +307,7 @@ bool Search::Worker::iterative_deepening() {
         (ss - i)->continuationHistory =
           &continuationHistory[0][0][NO_PIECE][0];  // Use as a sentinel
         (ss - i)->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
+        (ss - i)->rawEval                       = VALUE_NONE;
         (ss - i)->staticEval                    = VALUE_NONE;
     }
 
@@ -835,7 +843,10 @@ Value Search::Worker::search(
 
     // Skip early pruning when in check
     if (ss->inCheck)
+    {
+        ss->rawEval    = (ss - 2)->rawEval;
         ss->staticEval = eval = (ss - 2)->staticEval;
+    }
     else if (excludedMove)
         unadjustedStaticEval = eval = ss->staticEval;
     else if (ss->ttHit)
@@ -845,6 +856,7 @@ Value Search::Worker::search(
         if (!is_valid(unadjustedStaticEval))
             unadjustedStaticEval = evaluate(pos);
 
+        ss->rawEval    = unadjustedStaticEval;
         ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         // ttValue can be used as a better position evaluation
@@ -855,6 +867,7 @@ Value Search::Worker::search(
     else
     {
         unadjustedStaticEval = evaluate(pos);
+        ss->rawEval          = unadjustedStaticEval;
         ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         // Static evaluation is saved as it was before adjustment by correction history
@@ -1015,7 +1028,7 @@ Value Search::Worker::search(
 
         Value futilityMargin = futilityMult * depth
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
-                             + std::abs(correctionValue) / 187260;
+                             + corplexity(correctionValue, ss->rawEval, 187260);
 
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
@@ -1282,7 +1295,7 @@ moves_loop:  // When in check, search starts here
 
             if (value < singularBeta)
             {
-                int corrValAdj   = std::abs(correctionValue) / 201447;
+                int corrValAdj   = corplexity(correctionValue, ss->rawEval, 201447);
                 int doubleMargin = -2 + 191 * PvNode - 161 * !ttCapture - corrValAdj
                                  - 383 * ttMoveHistory / 32768 - (ss->ply > rootDepth) * 37;
                 int tripleMargin = 70 + 267 * PvNode - 198 * !ttCapture + 79 * ss->ttPv - corrValAdj
@@ -1349,7 +1362,7 @@ moves_loop:  // When in check, search starts here
             r += 696;
 
             r -= moveCount * 70;
-            r -= std::abs(correctionValue) / 25622;
+            r -= corplexity(correctionValue, ss->rawEval, 25622);
 
             // Increase reduction for cut nodes
             if (cutNode)
@@ -1754,6 +1767,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         const auto correctionValue = correction_value(*this, pos, ss);
 
+        // Note: raw eval is not initialized here because it is not used in qsearch.
         if (ss->ttHit)
         {
             // Never assume anything about values stored in TT

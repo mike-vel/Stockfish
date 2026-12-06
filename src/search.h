@@ -120,6 +120,7 @@ struct Stack {
     int                         ply;
     Move                        currentMove;
     Move                        excludedMove;
+    Value                       rawEval;
     Value                       staticEval;
     int                         statScore;
     int                         moveCount;
