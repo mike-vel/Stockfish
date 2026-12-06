@@ -219,8 +219,9 @@ ExtMove* MovePicker::generate_and_score() {
         const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
-            m.value = (*captureHistory)[pc][to][bool(threats & to)][type_of(capturedPiece)]
-                    + 7 * PieceValue[capturedPiece];
+            m.value =
+              (*captureHistory)[pc][to][threat_bucket(pos, threats, to)][type_of(capturedPiece)]
+              + 7 * PieceValue[capturedPiece];
 
         else if constexpr (Type == QUIETS)
         {
