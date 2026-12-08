@@ -92,21 +92,16 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
-int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
-    const auto  m      = (ss - 1)->currentMove;
+int correction_value(const Worker& w, const Position& pos, [[maybe_unused]] const Stack* const ss) {
     const auto& shared = w.sharedHistory;
     const int   pcv    = shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))];
     const int   micv   = shared.minor_piece_correction_entry(pos).minor;
     const int   wnpcv  = shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite;
     const int   bnpcv  = shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack;
-    const int   cntcv =
-      m.is_ok()
-          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-          : 76511;
 
-    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
+    // All coefficients here should add to 512 to match the to_corrected_static_eval divisor
+    // (256 * 512 = 131072)
+    return 128 * pcv + 128 * micv + 128 * (wnpcv + bnpcv);
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -115,28 +110,21 @@ Value to_corrected_static_eval(const Value v, const int cv) {
     return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
-void update_correction_history(const Position& pos,
-                               Stack* const    ss,
-                               Search::Worker& workerThread,
-                               const int       bonus) {
-    const Move m = (ss - 1)->currentMove;
+void update_correction_history(const Position&               pos,
+                               [[maybe_unused]] Stack* const ss,
+                               Search::Worker&               workerThread,
+                               int                           bonus,
+                               const int                     confidence) {
+    // Use the appropriate bonus scale to match the to_corrected_static_eval divisor.
+    // (256 * 512 = 131072)
+    bonus *= 256;
 
-    constexpr int nonPawnWeight = 179;
-    auto&         shared        = workerThread.sharedHistory;
+    auto& shared = workerThread.sharedHistory;
 
-    shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))] << bonus;
-    shared.minor_piece_correction_entry(pos).minor << bonus * 144 / 128;
-    shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite << bonus * nonPawnWeight / 128;
-    shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack << bonus * nonPawnWeight / 128;
-
-    if (m.is_ok())
-    {
-        const Square to = m.to_sq();
-        const Piece  pc = pos.piece_on(to);
-        (*(ss - 2)->continuationCorrectionHistory)[pc][to] << bonus * 124 / 128;
-        (*(ss - 4)->continuationCorrectionHistory)[pc][to] << bonus * 70 / 128;
-        (*(ss - 6)->continuationCorrectionHistory)[pc][to] << bonus * 32 / 128;
-    }
+    shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))].update(bonus, confidence);
+    shared.minor_piece_correction_entry(pos).minor.update(bonus, confidence);
+    shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite.update(bonus, confidence);
+    shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack.update(bonus, confidence);
 }
 
 // Add a small random component to draw evaluations to avoid 3-fold blindness
@@ -1317,10 +1305,7 @@ moves_loop:  // When in check, search starts here
 
                 if (!ss->inCheck && value > ss->staticEval)
                 {
-                    const int bonus =
-                      std::clamp(int(value - ss->staticEval) * 704 / 1024,
-                                 -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-                    update_correction_history(pos, ss, *this, 1098 * bonus / 1024);
+                    update_correction_history(pos, ss, *this, int(value - ss->staticEval), 50);
                 }
 
                 return value;
@@ -1679,10 +1664,7 @@ moves_loop:  // When in check, search starts here
     if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
         && (bestValue > ss->staticEval) == bool(bestMove))
     {
-        auto bonus =
-          std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
-                     -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-        update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+        update_correction_history(pos, ss, *this, int(bestValue - ss->staticEval), 50);
     }
 
     // The search is now complete

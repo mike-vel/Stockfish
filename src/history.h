@@ -75,6 +75,12 @@ struct StatsEntry {
 
         assert(std::abs(T(*this)) <= D);
     }
+
+    void update(int bonus, int confidence) {
+        int clampedConfidence = std::clamp(confidence, 0, 256);
+        T   val               = *this;
+        *this = val + clampedConfidence * bonus / 1024;
+    }
 };
 
 enum StatsType {
