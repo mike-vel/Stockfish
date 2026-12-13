@@ -121,13 +121,18 @@ void update_correction_history(const Position& pos,
                                const int       bonus) {
     const Move m = (ss - 1)->currentMove;
 
-    constexpr int nonPawnWeight = 179;
-    auto&         shared        = workerThread.sharedHistory;
+    constexpr int npWeightUs   = 163;
+    constexpr int npWeightThem = 195;
+    auto&         shared       = workerThread.sharedHistory;
+
+    const bool whiteToMove   = pos.side_to_move() == WHITE;
+    const int  npWeightWhite = whiteToMove ? npWeightUs : npWeightThem;
+    const int  npWeightBlack = whiteToMove ? npWeightThem : npWeightUs;
 
     shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))] << bonus;
     shared.minor_piece_correction_entry(pos).minor << bonus * 144 / 128;
-    shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite << bonus * nonPawnWeight / 128;
-    shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack << bonus * nonPawnWeight / 128;
+    shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite << bonus * npWeightWhite / 128;
+    shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack << bonus * npWeightBlack / 128;
 
     if (m.is_ok())
     {
