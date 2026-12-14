@@ -118,6 +118,7 @@ struct Stack {
     PieceToHistory*           continuationHistory;
     PieceToCorrectionHistory* continuationCorrectionHistory;
     CaptureHistoryEntry*      captureEntry;
+    CaptureCorrHistEntry*     captureCorrectionEntry;
     int                       ply;
     Move                      currentMove;
     Move                      excludedMove;
@@ -335,8 +336,9 @@ class Worker {
     ButterflyHistory mainHistory;
     LowPlyHistory    lowPlyHistory;
 
-    CapturePieceToHistory         captureHistory;
-    ContinuationCorrectionHistory continuationCorrectionHistory;
+    CapturePieceToHistory           captureHistory;
+    CapturePieceToCorrectionHistory captureCorrectionHistory;
+    ContinuationCorrectionHistory   continuationCorrectionHistory;
 
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;

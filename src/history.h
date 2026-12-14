@@ -179,6 +179,12 @@ using UnifiedCorrectionHistory =
 // PieceToCorrectionHistory is addressed by a move's [piece][to]
 using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, SQUARE_NB>;
 
+// CapturePieceToCorrectionHistory is addressed by a move's
+// [piece][to][attacked to][captured piece type]
+using CaptureCorrHistEntry = StatsEntry<i16, CORRECTION_HISTORY_LIMIT>;
+using CapturePieceToCorrectionHistory =
+  MultiArray<CaptureCorrHistEntry, PIECE_NB, SQUARE_NB, 2, PIECE_TYPE_NB>;
+
 // ContinuationCorrectionHistory is the combined correction history of a given pair of moves
 using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE_NB, SQUARE_NB>;
 

@@ -99,14 +99,16 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     const int   micv   = shared.minor_piece_correction_entry(pos).minor;
     const int   wnpcv  = shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite;
     const int   bnpcv  = shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack;
-    const int   cntcv =
+    const int   capcv =
+      (ss - 1)->captureCorrectionEntry ? 8192 * *(ss - 1)->captureCorrectionEntry : 0;
+    const int cntcv =
       m.is_ok()
-          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
+        ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
             + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
             + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-          : 76511;
+        : 76511;
 
-    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
+    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + capcv + cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -131,6 +133,9 @@ void update_correction_history(const Position& pos,
 
     if (m.is_ok())
     {
+        if ((ss - 1)->captureCorrectionEntry)
+            *(ss - 1)->captureCorrectionEntry << bonus * 64 / 128;
+
         const Square to = m.to_sq();
         const Piece  pc = pos.piece_on(to);
         (*(ss - 2)->continuationCorrectionHistory)[pc][to] << bonus * 124 / 128;
@@ -712,8 +717,13 @@ void Search::Worker::do_move(
     prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[pc][to]);
     prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
 
+    ss.captureCorrectionEntry = nullptr;
     if (capture)
-        ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
+    {
+        const Bitboard threats    = pos.threats_by(ALL_PIECES);
+        ss.captureEntry           = &capture_entry(captureHistory, pos, move, threats);
+        ss.captureCorrectionEntry = &capture_entry(captureCorrectionHistory, pos, move, threats);
+    }
 
     ++nodes;
 
@@ -728,6 +738,7 @@ void Search::Worker::do_move(
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
     pos.do_null_move();
     ss->currentMove                   = Move::null();
+    ss->captureCorrectionEntry        = nullptr;
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
     ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
 }
@@ -744,6 +755,7 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 void Search::Worker::clear() {
     mainHistory.fill(-5);
     captureHistory.fill(-731);
+    captureCorrectionHistory.fill(0);
 
     // Each thread clears its part of the dynamically-sized shared histories.
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
