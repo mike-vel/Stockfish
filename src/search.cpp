@@ -1060,9 +1060,11 @@ Value Search::Worker::search(
         Value futilityMult = std::min(45 + depth * 4, 87);
         futilityMult -= 20 * !ss->ttHit;
 
-        Value futilityMargin = futilityMult * depth
-                             - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
-                             + std::abs(correctionValue) / 187260;
+        bool  hasAnyThreats = pos.pieces(us) & pos.threats_by(ALL_PIECES);
+        Value futilityMargin =
+          futilityMult * depth
+          - (2790 * improving + 316 * opponentWorsening - 350 * hasAnyThreats) * futilityMult / 1024
+          + std::abs(correctionValue) / 187260;
 
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
