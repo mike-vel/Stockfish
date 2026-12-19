@@ -885,6 +885,8 @@ Value Search::Worker::search(
 
     const auto correctionValue = correction_value(*this, pos, ss);
 
+    bool nearMissNMP = false;
+
     // Step 4. Transposition table lookup
     const Key posKey               = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
@@ -1112,9 +1114,9 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
+        // to hold beta, so increase the late move reduction.
         else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+            nearMissNMP = true;
     }
 
     improving |= ss->staticEval >= beta;
@@ -1425,6 +1427,10 @@ moves_loop:  // When in check, search starts here
 
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
+
+            // Increase reduction when there is a near-miss null move pruning
+            if (nearMissNMP)
+                r += 768;
 
             // Scale up reductions for expected ALL nodes
             if (allNode)
