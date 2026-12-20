@@ -740,6 +740,11 @@ void Search::Worker::do_move(
 
     if (capture)
         ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
+    else
+    {
+        ss.pawnEntry       = &sharedHistory.pawn_entry(pos)[pc][to];
+        ss.minorPieceEntry = &sharedHistory.minor_piece_entry(pos)[pc][to];
+    }
 
     ++nodes;
 
@@ -775,6 +780,7 @@ void Search::Worker::clear() {
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
     sharedHistory.correctionHistory.clear_range(-5, numaThreadIdx, numaTotal);
     sharedHistory.pawnHistory.clear_range(-1292, numaThreadIdx, numaTotal);
+    sharedHistory.minorPieceHistory.clear_range(0, numaThreadIdx, numaTotal);
 
     if (numaThreadIdx == 0)
         for (bool inCheck : {false, true})
@@ -1040,9 +1046,9 @@ Value Search::Worker::search(
     {
         int evalDiff = std::clamp(-staticEvalDiff, -191, 177) + 60;
         mainHistory[~us][(ss - 1)->currentMove.raw()] << evalDiff * 10;
-        if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
-            && (ss - 1)->currentMove.type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
+        if (!ttHit && (ss - 1)->currentMove.type_of() != PROMOTION)
+            sharedHistory.update_quiet_piece_histories(
+              *(ss - 1)->pawnEntry, *(ss - 1)->minorPieceEntry, evalDiff * 19 / 2);
     }
 
 
@@ -1266,10 +1272,12 @@ moves_loop:  // When in check, search starts here
             }
             else if (!ss->followPV || !PvNode)
             {
-                int history = (961 * (*contHist[0])[movedPiece][move.to_sq()]
-                               + 923 * (*contHist[1])[movedPiece][move.to_sq()]
-                               + 1012 * sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()])
-                            / 1024;
+                int history =
+                  (961 * (*contHist[0])[movedPiece][move.to_sq()]
+                   + 923 * (*contHist[1])[movedPiece][move.to_sq()]
+                   + 1012 * sharedHistory.pawn_entry(pos)[movedPiece][move.to_sq()]
+                   + 506 * sharedHistory.minor_piece_entry(pos)[movedPiece][move.to_sq()])
+                  / 1024;
 
                 // Continuation history based pruning
                 if (history < -4346 * depth)
@@ -1624,8 +1632,9 @@ moves_loop:  // When in check, search starts here
 
         mainHistory[~us][(ss - 1)->currentMove.raw()] << scaledBonus * 212 / 32768;
 
-        if (type_of(pos.piece_on(prevSq)) != PAWN && (ss - 1)->currentMove.type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 329 / 8192;
+        if ((ss - 1)->currentMove.type_of() != PROMOTION)
+            sharedHistory.update_quiet_piece_histories(
+              *(ss - 1)->pawnEntry, *(ss - 1)->minorPieceEntry, scaledBonus * 219 / 8192);
     }
 
     // Bonus for the prior capture that caused the fail low
@@ -2050,8 +2059,8 @@ void update_quiet_histories(
 
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 795 / 1024);
 
-    workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
-      << bonus * (bonus > -5 ? 1056 : 423) / 1024;
+    workerThread.sharedHistory.update_quiet_piece_histories(
+      pos, pos.moved_piece(move), move.to_sq(), bonus * (bonus > -4 ? 704 : 282) / 1024);
 }
 }
 
