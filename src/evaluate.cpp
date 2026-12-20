@@ -35,6 +35,14 @@
 
 namespace Stockfish {
 
+// 50-move rule evaluation dampening lookup table
+const std::array<int, 101> rule50Scale = [] {
+    std::array<int, 101> table{};
+    for (usize i = 0; i < table.size(); ++i)
+        table[i] = int(4096 - 2257 * std::pow(i / 100.0, 1.25));
+    return table;
+}();
+
 // Applies material and rule50 scaling to the raw NNUE eval
 static Value scale_evaluation(Value nnue, const Position& pos) {
     int v = nnue;
@@ -43,8 +51,8 @@ static Value scale_evaluation(Value nnue, const Position& pos) {
     int material = 521 * pos.count<PAWN>() + pos.non_pawn_material();
     v += i64(material) * v / 90649;
 
-    // Damp down the evaluation linearly when shuffling
-    v -= v * pos.rule50_count() / 189;
+    // Damp down the evaluation when shuffling
+    v = v * rule50Scale[std::min(pos.rule50_count(), 100)] / 4096;
 
     // Guarantee that the evaluation does not hit the tablebase range
     v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
