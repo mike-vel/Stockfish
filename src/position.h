@@ -121,6 +121,8 @@ class Position {
     Bitboard attackers_to(Square s, Bitboard occupied) const;
     void     update_slider_blockers(Color c) const;
     Bitboard xattacks_by(PieceType pt, Color c, Bitboard occupied) const;
+    Bitboard
+    potential_threats_by(PieceType pt, Bitboard attackers, Color c, Bitboard occupied) const;
     Bitboard threats_by(PieceType pt) const;
 
     // Properties of moves
@@ -290,6 +292,22 @@ inline Bitboard Position::xattacks_by(PieceType pt, Color c, Bitboard occupied) 
     {
         Bitboard threats   = 0;
         Bitboard attackers = pieces(c, pt);
+        while (attackers)
+            threats |= Attacks::attacks_bb(pt, pop_lsb(attackers), occupied);
+        return threats;
+    }
+}
+
+// Calculates potential threats by an attacker bitboard representing a piece
+// type and color. Includes X-ray attacks through the king of color ~c
+inline Bitboard
+Position::potential_threats_by(PieceType pt, Bitboard attackers, Color c, Bitboard occupied) const {
+
+    if (pt == PAWN)
+        return c == WHITE ? pawn_attacks_bb<WHITE>(attackers) : pawn_attacks_bb<BLACK>(attackers);
+    else
+    {
+        Bitboard threats = 0;
         while (attackers)
             threats |= Attacks::attacks_bb(pt, pop_lsb(attackers), occupied);
         return threats;
