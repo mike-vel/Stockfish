@@ -457,9 +457,11 @@ ExtMove* MovePicker::generate_and_score() {
 
     static_assert(Type == CAPTURES || Type == QUIETS || Type == EVASIONS, "Wrong type");
 
-    const Color us = pos.side_to_move();
+    const Color us   = pos.side_to_move();
+    const Color them = ~us;
 
     [[maybe_unused]] Bitboard threatByLesser[KING + 1];
+    [[maybe_unused]] Bitboard potentialThreats[KING + 1];
     if constexpr (Type == QUIETS)
     {
         threatByLesser[PAWN]   = 0;
@@ -468,6 +470,19 @@ ExtMove* MovePicker::generate_and_score() {
           pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | threatByLesser[KNIGHT];
         threatByLesser[QUEEN] = pos.threats_by(ROOK) | threatByLesser[ROOK];
         threatByLesser[KING]  = 0;
+
+        // Exclude the enemy king to allow skewers through the king
+        const Bitboard occ = pos.pieces() ^ pos.square<KING>(them);
+
+        // Potential threats are where a piece has to go to attack a piece with more value.
+        potentialThreats[QUEEN] = potentialThreats[KING] = 0;
+        potentialThreats[ROOK] = pos.potential_threats_by(ROOK, pos.pieces(them, QUEEN), them, occ);
+        potentialThreats[KNIGHT] =
+          pos.potential_threats_by(KNIGHT, pos.pieces(them, ROOK, QUEEN), them, occ);
+        potentialThreats[BISHOP] =
+          pos.potential_threats_by(BISHOP, pos.pieces(them, ROOK, QUEEN), them, occ);
+        potentialThreats[PAWN] =
+          pos.potential_threats_by(PAWN, pos.pieces(them) & ~pos.pieces(PAWN, KING), them, occ);
     }
 
     const MoveList<Type> ml(pos);  // move generation
@@ -518,6 +533,10 @@ ExtMove* MovePicker::generate_and_score() {
             // or bonus for escaping an attack by a lesser piece.
             const int delta = bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to);
             value += ScaledPieceValue<20>[pt] * delta;
+
+            // bonus for safely attacking more valuable pieces
+            if ((potentialThreats[pt] & to) && !(threatByLesser[pt] & to))
+                value += 4096;
 
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
