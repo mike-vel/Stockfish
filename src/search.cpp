@@ -1749,7 +1749,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     Move  move, bestMove;
     Value bestValue, value, futilityBase;
-    int   moveCount;
+    int   moveCount, movesSearched;
 
     // Step 1. Initialize node
     if (PvNode)
@@ -1758,9 +1758,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         ss->pv->clear();
     }
 
-    bestMove    = Move::none();
-    ss->inCheck = pos.checkers();
-    moveCount   = 0;
+    bestMove      = Move::none();
+    ss->inCheck   = pos.checkers();
+    moveCount     = 0;
+    movesSearched = 0;
 
     // Used to send selDepth info to GUI (selDepth counts from 1, ply from 0)
     if (PvNode && selDepth < ss->ply + 1)
@@ -1849,7 +1850,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!givesCheck && move.to_sq() != prevSq && futilityBase != -VALUE_INFINITE
                 && !is_loss(futilityBase))
             {
-                if (moveCount > 2)
+                if (movesSearched >= 2 || moveCount > 3)
                     continue;
 
                 Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
@@ -1906,6 +1907,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                     break;  // Fail high
             }
         }
+
+        movesSearched++;
     }
 
     // Step 9. Check for mate and stalemate
