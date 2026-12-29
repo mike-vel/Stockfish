@@ -914,6 +914,7 @@ Value Search::Worker::search(
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
     ss->evalRecord             = VALUE_NONE;
+    ss->evalLossRecord         = VALUE_NONE;
 
     bestValue = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
@@ -985,6 +986,20 @@ Value Search::Worker::search(
         {
             (ss - 1)->evalRecord = gain;
             depth++;
+        }
+    }
+
+    // An extended move whose static eval loss beats that of every sibling
+    // before it reduces the search depth.
+    if (!ss->inCheck && !(ss - 1)->inCheck && !(ss - 1)->excludedMove)
+    {
+        if (!is_valid((ss - 1)->evalLossRecord))
+            (ss - 1)->evalLossRecord = staticEvalDiff;
+        else if (staticEvalDiff > (ss - 1)->evalLossRecord)
+        {
+            (ss - 1)->evalLossRecord = staticEvalDiff;
+            if (priorReduction <= -1)
+                depth--;
         }
     }
 
