@@ -448,9 +448,13 @@ bool Search::Worker::iterative_deepening() {
 
     multiPV = std::min(multiPV, rootMoves.size());
 
-    int  searchAgainCounter = 0;
-    u64  totalEffort        = 0;
-    bool uciPvSent          = false;
+    int  searchAgainCounter     = 0;
+    u64  totalEffort            = 0;
+    bool uciPvSent              = false;
+    u64  previousIterationNodes = 0;
+
+    // Natural logarithm of average effective branching factor (EBF)
+    double lnEBF = -VALUE_INFINITE;
 
     lowPlyHistory.fill(105);
 
@@ -462,6 +466,9 @@ bool Search::Worker::iterative_deepening() {
     while (rootDepth + 1 < MAX_PLY && !threads.stop
            && !(limits.depth && mainThread && rootDepth >= limits.depth))
     {
+        const u64  iterationStartNodes = nodes;
+        const auto iterationStartTime  = elapsed();
+
         rootDepth++;
 
         // Do not tune these values. They are not intended for playing strength.
@@ -633,9 +640,37 @@ bool Search::Worker::iterative_deepening() {
 
             auto elapsedTime = elapsed();
 
+            // Use an exponential moving average for EBF since the effective branching factor
+            // may fluctuate wildly. It's gated by root depth because it fluctuates more at
+            // lower depths.
+            const u64    iterationNodes = nodes - iterationStartNodes;
+            const double iterationTime  = std::max(1.0, double(elapsed() - iterationStartTime));
+
+            if (rootDepth > 4)
+            {
+                if (previousIterationNodes)
+                {
+                    // Natural logarithm of the observed effective branching factor
+                    const double lnObservedEBF = std::log(
+                      std::clamp(double(iterationNodes) / previousIterationNodes, 0.67, 5.0));
+
+                    // Update EBF
+                    lnEBF = lnEBF == -VALUE_INFINITE ? lnObservedEBF
+                                                     : 0.25 * lnObservedEBF + 0.75 * lnEBF;
+                }
+
+                previousIterationNodes = iterationNodes;
+            }
+
+            // Reduce the maximum soft time limit based on the predicted cost of next iteration
+            double maxSoftLimit =
+              double(mainThread->tm.maximum())
+              - (rootDepth > 8 && lnEBF > -VALUE_INFINITE ? 0.15 * iterationTime * std::exp(lnEBF)
+                                                          : 0);
+
             // Stop the search if we have exceeded totalTime or maximum time,
             // or if we know that there are no better moves in the analysed line(s).
-            if (elapsedTime > std::min(totalTime, double(mainThread->tm.maximum()))
+            if (elapsedTime > std::min(totalTime, maxSoftLimit)
                 || rootMoves[multiPV - 1].score >= mate_in(3) || rootMoves[0].score == mated_in(2))
             {
                 // If we are allowed to ponder do not stop the search now but
