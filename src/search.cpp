@@ -448,9 +448,12 @@ bool Search::Worker::iterative_deepening() {
 
     multiPV = std::min(multiPV, rootMoves.size());
 
-    int  searchAgainCounter = 0;
-    u64  totalEffort        = 0;
-    bool uciPvSent          = false;
+    int  searchAgainCounter     = 0;
+    u64  totalEffort            = 0;
+    bool uciPvSent              = false;
+    u64  previousIterationNodes = 0;
+
+    double lnEBF = -VALUE_INFINITE; // natural logarithm of approximate effective branching factor
 
     lowPlyHistory.fill(105);
 
@@ -463,6 +466,10 @@ bool Search::Worker::iterative_deepening() {
            && !(limits.depth && mainThread && rootDepth >= limits.depth))
     {
         rootDepth++;
+
+        // Note the cost of this iteration for EBF-based time prediction.
+        const u64 iterationStartNodes = nodes;
+        const auto iterationStartTime = elapsed();
 
         // Do not tune these values. They are not intended for playing strength.
         int seekMateThreshold = 750 + 220000 / (rootDepth * rootDepth);
@@ -588,6 +595,26 @@ bool Search::Worker::iterative_deepening() {
         if (!mainThread)
             continue;
 
+        // Use exponential moving average for EBF. Ignore aborted iterations
+        // and iterations that did not visit any nodes.
+        const u64 iterationNodes = nodes - iterationStartNodes;
+        const double iterationTime = std::max(1.0, double(elapsed() - iterationStartTime));
+
+        if (rootDepth > 4 && !threads.stop && iterationNodes)
+        {
+            if (previousIterationNodes)
+            {
+                // natural logarithm of the observed effective branching factor
+                const double lnObservedEBF =
+                  std::log(std::clamp(double(iterationNodes) / previousIterationNodes, 0.75, 5.0));
+
+                // Smooth the EBF in log space
+                lnEBF = lnEBF == -VALUE_INFINITE ? lnObservedEBF : 0.25 * lnObservedEBF + 0.75 * lnEBF;
+            }
+
+            previousIterationNodes = iterationNodes;
+        }
+
         // If the skill level is enabled and time is up, pick a sub-optimal best move
         if (skill.enabled() && skill.time_to_pick(rootDepth))
             skill.pick_best(rootMoves, multiPV);
@@ -633,9 +660,12 @@ bool Search::Worker::iterative_deepening() {
 
             auto elapsedTime = elapsed();
 
+            // Reduce the hard time limit based on the cost of next iteration
+            double maxTime = double(mainThread->tm.maximum()) - (rootDepth > 8 && lnEBF > -VALUE_INFINITE ? 0.15 * iterationTime * std::exp(lnEBF) : 0);
+
             // Stop the search if we have exceeded totalTime or maximum time,
             // or if we know that there are no better moves in the analysed line(s).
-            if (elapsedTime > std::min(totalTime, double(mainThread->tm.maximum()))
+            if (elapsedTime > std::min(totalTime, maxTime)
                 || rootMoves[multiPV - 1].score >= mate_in(3) || rootMoves[0].score == mated_in(2))
             {
                 // If we are allowed to ponder do not stop the search now but
