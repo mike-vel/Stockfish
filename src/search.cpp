@@ -88,7 +88,9 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
-using DisplacedMoveList             = ValueList<std::pair<Move, Value>, SEARCHEDLIST_CAPACITY>;
+
+// Displaced moves are represented as (move, searched_value, is_capture)
+using DisplacedMoveList = ValueList<std::tuple<Move, Value, bool>, SEARCHEDLIST_CAPACITY>;
 
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
@@ -194,7 +196,7 @@ void update_all_stats(const Position&    pos,
                       Square             prevSq,
                       SearchedList&      quietsSearched,
                       SearchedList&      capturesSearched,
-                      DisplacedMoveList& displacedBestQuiets,
+                      DisplacedMoveList& displacedBestMoves,
                       Value              bestValue,
                       Depth              depth,
                       Move               ttMove);
@@ -869,7 +871,7 @@ Value Search::Worker::search(
 
     SearchedList      capturesSearched;
     SearchedList      quietsSearched;
-    DisplacedMoveList displacedBestQuiets;
+    DisplacedMoveList displacedBestMoves;
 
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
@@ -1603,9 +1605,8 @@ moves_loop:  // When in check, search starts here
 
             if (value + inc > alpha)
             {
-                if (bestMove && displacedBestQuiets.size() < SEARCHEDLIST_CAPACITY
-                    && !pos.capture(bestMove))
-                    displacedBestQuiets.push_back({bestMove, prevBestValue});
+                if (bestMove && displacedBestMoves.size() < SEARCHEDLIST_CAPACITY)
+                    displacedBestMoves.push_back({bestMove, prevBestValue, pos.capture(bestMove)});
 
                 bestMove = move;
 
@@ -1657,7 +1658,7 @@ moves_loop:  // When in check, search starts here
     else if (bestMove)
     {
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched,
-                         displacedBestQuiets, bestValue,
+                         displacedBestMoves, bestValue,
                          depth + (!ss->inCheck && ss->staticEval <= bestValue), ttData.move);
         if (!PvNode)
             ttMoveHistory << (bestMove == ttData.move ? 948 : -786);
@@ -2038,7 +2039,7 @@ void update_all_stats(const Position&    pos,
                       Square             prevSq,
                       SearchedList&      quietsSearched,
                       SearchedList&      capturesSearched,
-                      DisplacedMoveList& displacedBestQuiets,
+                      DisplacedMoveList& displacedBestMoves,
                       Value              bestValue,
                       Depth              depth,
                       Move               ttMove) {
@@ -2074,11 +2075,14 @@ void update_all_stats(const Position&    pos,
 
     // Penalty on displaced quiet best moves based on the difference between the
     // best move and the searched value.
-    int displacedMalus = std::min(75 * depth - 37, 750);
-    for (const auto& [move, searchedValue] : displacedBestQuiets)
+    int displacedMalusScale = std::min(61 * depth - 30, 591);
+    for (const auto& [move, searchedValue, capture] : displacedBestMoves)
     {
-        const int scoreDiff = std::min(bestValue - searchedValue, 1024);
-        update_quiet_histories(pos, ss, workerThread, move, -std::min(displacedMalus * scoreDiff / 2048, 256));
+        const int scoreDiff = std::min(bestValue - searchedValue, 846);
+        if (capture)
+            capture_entry(captureHistory, pos, move, threats) << -std::min(displacedMalusScale * scoreDiff / 2048, 254);
+        else
+            update_quiet_histories(pos, ss, workerThread, move, -std::min(displacedMalusScale * scoreDiff / 2087, 260));
     }
 
     // Extra penalty for a quiet early move that was not a TT move in
