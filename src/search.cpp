@@ -1852,6 +1852,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         moveCount++;
 
         // Step 6. Pruning
+        const int seePruningThreshold = -74;
         if (bestValue != -VALUE_INFINITE && !is_loss(bestValue))
         {
             // Futility pruning and moveCount pruning
@@ -1872,20 +1873,28 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 }
 
                 // If static exchange evaluation is low enough, we can prune
-                if (!pos.see_ge(move, alpha - futilityBase))
+                int futilitySeeThreshold = alpha - futilityBase;
+                int seeValue = pos.see_impl(move, std::min(futilitySeeThreshold, seePruningThreshold));
+                if (pos.see_impl(move, -VALUE_INFINITE) < futilitySeeThreshold)
                 {
                     bestValue = std::max(bestValue, std::min(alpha, futilityBase));
                     continue;
                 }
+
+                // Skip non-captures and moves with bad SEE values
+                if (!capture || seeValue < seePruningThreshold)
+                    continue;
             }
+            else
+            {
+                // Skip non-captures
+                if (!capture)
+                    continue;
 
-            // Skip non-captures
-            if (!capture)
-                continue;
-
-            // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -74))
-                continue;
+                // Do not search moves with bad enough SEE values
+                if (!pos.see_ge(move, seePruningThreshold))
+                    continue;
+            }
         }
 
         // Step 7. Make and search the move
