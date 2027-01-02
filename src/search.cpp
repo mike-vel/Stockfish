@@ -1892,8 +1892,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
                 // If static exchange evaluation is low enough, we can prune
                 int futilitySeeThreshold = alpha - futilityBase;
-                int seeValue = pos.see_impl(move, std::min(futilitySeeThreshold, seePruningThreshold));
-                if (pos.see_impl(move, -VALUE_INFINITE) < futilitySeeThreshold)
+                int seeValue = pos.see_impl(move, std::min(futilitySeeThreshold, seePruningThreshold), std::max(futilitySeeThreshold, seePruningThreshold));
+                if (seeValue < futilitySeeThreshold)
                 {
                     bestValue = std::max(bestValue, std::min(alpha, futilityBase));
                     continue;

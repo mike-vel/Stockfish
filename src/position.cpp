@@ -1703,7 +1703,7 @@ bool Position::see_ge(Move m, int threshold) const {
 // Bounded Static Exchange Evaluation: Return the exact value if it is greater
 // than or equal to the upper bound; otherwise, return the upper bound that is
 // below it.
-int Position::see_impl(Move m, int floor) const {
+int Position::see_impl(Move m, int floor, int ceil) const {
 
     assert(m.is_ok());
 
@@ -1722,8 +1722,8 @@ int Position::see_impl(Move m, int floor) const {
 
     // Fast exit: if the captured piece is already worth at least as much as
     // the mover, bounded checks cannot fail below floor.
-    //if (gain[0] >= moverValue && gain[0] >= floor)
-    //    return gain[0];
+    if (gain[0] - moverValue >= ceil)
+        return gain[0];
 
     Bitboard occupied  = pieces() ^ from ^ to;  // XORing `to` matters for pin/x-ray state.
     Bitboard attackers = attackers_to(to, occupied);
