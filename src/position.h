@@ -146,6 +146,7 @@ class Position {
 
     // Static Exchange Evaluation
     bool see_ge(Move m, int threshold = 0) const;
+    int  see_impl(Move m, int floor = 0) const;
 
     // Accessing hash keys
     Key key() const;

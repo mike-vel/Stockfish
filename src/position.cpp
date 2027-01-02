@@ -1700,6 +1700,128 @@ bool Position::see_ge(Move m, int threshold) const {
     return bool(res);
 }
 
+// Bounded Static Exchange Evaluation: Return the exact value if it is greater
+// than or equal to the upper bound; otherwise, return the upper bound that is
+// below it.
+int Position::see_impl(Move m, int floor) const {
+
+    assert(m.is_ok());
+
+    // Only deal with normal moves, assume others pass a simple SEE
+    if (m.type_of() != NORMAL)
+        return VALUE_ZERO;
+
+    Square from = m.from_sq(), to = m.to_sq();
+
+    assert(piece_on(from) != NO_PIECE);
+    assert(color_of(piece_on(from)) == sideToMove);
+
+    const int moverValue = PieceValue[piece_on(from)];
+    int       gain[32];
+    gain[0] = PieceValue[piece_on(to)];
+
+    // Fast exit: if the captured piece is already worth at least as much as
+    // the mover, bounded checks cannot fail below floor.
+    //if (gain[0] >= moverValue && gain[0] >= floor)
+    //    return gain[0];
+
+    Bitboard occupied  = pieces() ^ from ^ to;  // XORing `to` matters for pin/x-ray state.
+    Bitboard attackers = attackers_to(to, occupied);
+    Bitboard  stmAttackers, bb;
+    PieceType pt;
+
+    const Color stm0 = sideToMove;
+    Color       stm  = stm0;
+
+    // Fast exit: uncontested capture.
+    if (!(attackers & pieces(~stm0)))
+        return gain[0];
+
+    int occupantValue = moverValue;
+    int depth         = 0;
+
+    while (true)
+    {
+        stm = ~stm;
+        attackers &= occupied;
+
+        // If stm has no more attackers then give up: stm loses
+        if (!(stmAttackers = attackers & pieces(stm)))
+            break;
+
+        // Don't allow pinned pieces to attack as long as there are
+        // pinners on their original square.
+        if (pinners(~stm) & occupied)
+        {
+            stmAttackers &= ~blockers_for_king(stm);
+            if (!stmAttackers)
+                break;
+        }
+
+        // Locate the least valuable attacker.
+        if ((bb = stmAttackers & pieces(PAWN)))
+            pt = PAWN;
+        else if ((bb = stmAttackers & pieces(KNIGHT)))
+            pt = KNIGHT;
+        else if ((bb = stmAttackers & pieces(BISHOP)))
+            pt = BISHOP;
+        else if ((bb = stmAttackers & pieces(ROOK)))
+            pt = ROOK;
+        else if ((bb = stmAttackers & pieces(QUEEN)))
+            pt = QUEEN;
+        else
+        {
+            pt = KING;
+            bb = stmAttackers & pieces(KING);
+        }
+
+        const Square attackerSq    = lsb(bb);
+        const int    attackerValue = PieceValue[make_piece(stm, pt)];
+
+        // A king may only recapture if the destination is not defended.
+        if (pt == KING && (attackers & ~pieces(stm)))
+            break;
+
+        // An opposing recapture caps the exchange score at this upper bound.
+        if (depth == 0 && stm != stm0)
+        {
+            const int upperBound = gain[0] - moverValue + attackerValue;
+            if (upperBound < floor)
+                return upperBound;
+        }
+
+        ++depth;
+        gain[depth]   = occupantValue - gain[depth - 1];
+        occupantValue = attackerValue;
+
+        // A legal king recapture ends the exchange.
+        if (pt == KING)
+            break;
+
+        occupied ^= square_bb(attackerSq);
+
+        // Add x-ray attackers behind the removed piece.
+        if (pt == PAWN || pt == BISHOP)
+            attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
+        else if (pt == ROOK)
+            attackers |= attacks_bb(ROOK, to, occupied) & pieces(ROOK, QUEEN);
+        else if (pt == QUEEN)
+        {
+            const auto [bishopAttacks, rookAttacks] = both_attacks_bb(to, occupied);
+            attackers |=
+              (bishopAttacks & pieces(BISHOP, QUEEN)) | (rookAttacks & pieces(ROOK, QUEEN));
+        }
+    }
+
+    while (depth > 0)
+    {
+        gain[depth - 1] = -std::max(-gain[depth - 1], gain[depth]);
+        --depth;
+    }
+
+    return gain[0];
+}
+
 // Tests whether the position is drawn by 50-move rule
 // or by repetition. It does not detect stalemates.
 bool Position::is_draw(int ply) const {
