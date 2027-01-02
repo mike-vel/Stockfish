@@ -1622,6 +1622,9 @@ bool Position::see_ge(Move m, int threshold) const {
     Bitboard stmAttackers, bb;
     int      res = 1;
 
+    const Bitboard diagSliders  = pieces(BISHOP, QUEEN);
+    const Bitboard orthoSliders = pieces(ROOK, QUEEN);
+
     while (true)
     {
         stm = ~stm;
@@ -1651,7 +1654,8 @@ bool Position::see_ge(Move m, int threshold) const {
                 break;
             occupied ^= least_significant_square_bb(bb);
 
-            attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
+            if (diagSliders & occupied)
+                attackers |= attacks_bb(BISHOP, to, occupied) & diagSliders;
         }
 
         else if ((bb = stmAttackers & pieces(KNIGHT)))
@@ -1667,7 +1671,8 @@ bool Position::see_ge(Move m, int threshold) const {
                 break;
             occupied ^= least_significant_square_bb(bb);
 
-            attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
+            if (diagSliders & occupied)
+                attackers |= attacks_bb(BISHOP, to, occupied) & diagSliders;
         }
 
         else if ((bb = stmAttackers & pieces(ROOK)))
@@ -1676,7 +1681,8 @@ bool Position::see_ge(Move m, int threshold) const {
                 break;
             occupied ^= least_significant_square_bb(bb);
 
-            attackers |= attacks_bb(ROOK, to, occupied) & pieces(ROOK, QUEEN);
+            if (orthoSliders & occupied)
+                attackers |= attacks_bb(ROOK, to, occupied) & orthoSliders;
         }
 
         else if ((bb = stmAttackers & pieces(QUEEN)))
@@ -1686,9 +1692,11 @@ bool Position::see_ge(Move m, int threshold) const {
             assert(swap >= res);
             occupied ^= least_significant_square_bb(bb);
 
-            const auto [bishopAttacks, rookAttacks] = both_attacks_bb(to, occupied);
-            attackers |=
-              (bishopAttacks & pieces(BISHOP, QUEEN)) | (rookAttacks & pieces(ROOK, QUEEN));
+            if ((diagSliders | orthoSliders) & occupied)
+            {
+                const auto [bishopAttacks, rookAttacks] = both_attacks_bb(to, occupied);
+                attackers |= (bishopAttacks & diagSliders) | (rookAttacks & orthoSliders);
+            }
         }
 
         else  // KING
@@ -1698,6 +1706,139 @@ bool Position::see_ge(Move m, int threshold) const {
     }
 
     return bool(res);
+}
+
+// Bounded Static Exchange Evaluation: Returns an exact value if
+// floor <= exact_value < ceil; otherwise, return either a lower bound
+// (exact_value >= ceil) or an upper bound (exact_value < floor).
+int Position::see_bounded(Move m, int floor, int ceil) const {
+
+    assert(m.is_ok());
+
+    // Only deal with normal moves, assume others pass a simple SEE
+    if (m.type_of() != NORMAL)
+        return VALUE_ZERO;
+
+    Square from = m.from_sq(), to = m.to_sq();
+
+    assert(piece_on(from) != NO_PIECE);
+
+    const int moverValue = PieceValue[piece_on(from)];
+    int       gain[32];
+    gain[0] = PieceValue[piece_on(to)];
+
+    // An early exit if the captured piece is less valuable than the floor
+    if (gain[0] < floor)
+        return gain[0];
+
+    // An early exit if the captured piece is so valuable that the exact SEE value cannot fall
+    // below the ceiling
+    if (gain[0] - moverValue >= ceil)
+        return gain[0];
+
+    assert(color_of(piece_on(from)) == sideToMove);
+    Bitboard  occupied  = pieces() ^ from ^ to;  // xoring to is important for pinned piece logic
+    Color     stm       = sideToMove;
+    Bitboard  attackers = attackers_to(to, occupied);
+    Bitboard  stmAttackers, bb;
+    PieceType pt;
+
+    int occupantValue = moverValue;
+    int depth         = 0;
+
+    const Bitboard diagSliders  = pieces(BISHOP, QUEEN);
+    const Bitboard orthoSliders = pieces(ROOK, QUEEN);
+
+    while (true)
+    {
+        stm = ~stm;
+        attackers &= occupied;
+
+        // If stm has no more attackers then give up: stm loses
+        if (!(stmAttackers = attackers & pieces(stm)))
+            break;
+
+        // Don't allow pinned pieces to attack as long as there are
+        // pinners on their original square.
+        if (pinners(~stm) & occupied)
+        {
+            stmAttackers &= ~blockers_for_king(stm);
+
+            if (!stmAttackers)
+                break;
+        }
+
+        // Find the least valuable attacker.
+        if ((bb = stmAttackers & pieces(PAWN)))
+            pt = PAWN;
+        else if ((bb = stmAttackers & pieces(KNIGHT)))
+            pt = KNIGHT;
+        else if ((bb = stmAttackers & pieces(BISHOP)))
+            pt = BISHOP;
+        else if ((bb = stmAttackers & pieces(ROOK)))
+            pt = ROOK;
+        else if ((bb = stmAttackers & pieces(QUEEN)))
+            pt = QUEEN;
+        else
+        {
+            pt = KING;
+            bb = stmAttackers & pieces(KING);
+        }
+
+        const int attackerValue = PieceValue[make_piece(stm, pt)];
+
+        // A king may only recapture if the destination is not defended.
+        if (pt == KING && (attackers & ~pieces(stm)))
+            break;
+
+        // An opposing recapture caps the exchange score at this upper bound.
+        if (depth == 0 && stm != sideToMove)
+        {
+            const int upperBound = gain[0] - moverValue + attackerValue;
+            if (upperBound < floor)
+                return upperBound;
+        }
+
+        ++depth;
+        gain[depth]   = occupantValue - gain[depth - 1];
+        occupantValue = attackerValue;
+
+        // A legal king recapture ends the exchange.
+        if (pt == KING)
+            break;
+
+        occupied ^= least_significant_square_bb(bb);
+
+        // Add x-ray attackers behind the removed piece.
+        if (pt == PAWN || pt == BISHOP)
+        {
+            if (diagSliders & occupied)
+                attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
+        }
+        else if (pt == ROOK)
+        {
+            if (orthoSliders & occupied)
+                attackers |= attacks_bb(ROOK, to, occupied) & pieces(ROOK, QUEEN);
+        }
+        else if (pt == QUEEN)
+        {
+            if ((diagSliders | orthoSliders) & occupied)
+            {
+                const auto [bishopAttacks, rookAttacks] = both_attacks_bb(to, occupied);
+                attackers |=
+                (bishopAttacks & pieces(BISHOP, QUEEN)) | (rookAttacks & pieces(ROOK, QUEEN));
+            }
+        }
+    }
+
+    // Negamax to find the exact value of the exchange
+    while (depth > 0)
+    {
+        gain[depth - 1] = -std::max(-gain[depth - 1], gain[depth]);
+        --depth;
+    }
+
+    return gain[0];
 }
 
 // Tests whether the position is drawn by 50-move rule
